@@ -1,13 +1,15 @@
+
 {
   "name": "sava",
   "version": "1.0.0",
-  "description": "SAVA Discord Bot",
+  "description": "SAVA Music Bot",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
   },
   "dependencies": {
     "discord.js": "^14.16.3",
+    "@discordjs/voice": "^0.17.0",
     "dotenv": "^16.4.5"
   }
 }
