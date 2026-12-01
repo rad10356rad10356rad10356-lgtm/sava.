@@ -5,16 +5,29 @@ const {
   SlashCommandBuilder,
   REST,
   Routes,
-  EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle
+  EmbedBuilder
 } = require('discord.js');
 
 const {
   joinVoiceChannel,
+  createAudioPlayer,
+  createAudioResource,
+  AudioPlayerStatus,
+  StreamType,
   getVoiceConnection
 } = require('@discordjs/voice');
+
+const { Readable } = require('node:stream');
+const path = require('node:path');
+
+const ffmpegPath = require('ffmpeg-static');
+
+if (ffmpegPath) {
+  process.env.PATH =
+    path.dirname(ffmpegPath) +
+    path.delimiter +
+    process.env.PATH;
+}
 
 const client = new Client({
   intents: [
@@ -23,31 +36,160 @@ const client = new Client({
   ]
 });
 
-const queues = new Map();
+const music = new Map();
 
 const commands = [
+  new SlashCommandBuilder()
+    .setName('play')
+    .setDescription('Play an MP3 link')
+    .addStringOption(option =>
+      option.setName('url')
+        .setDescription('Direct MP3 link')
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('skip')
+    .setDescription('Skip current song'),
+
+  new SlashCommandBuilder()
+    .setName('pause')
+    .setDescription('Pause music'),
+
+  new SlashCommandBuilder()
+    .setName('resume')
+    .setDescription('Resume music'),
+
+  new SlashCommandBuilder()
+    .setName('stop')
+    .setDescription('Stop music'),
+
+  new SlashCommandBuilder()
+    .setName('volume')
+    .setDescription('Change music volume')
+    .addIntegerOption(option =>
+      option.setName('amount')
+        .setDescription('Volume from 0 to 100')
+        .setMinValue(0)
+        .setMaxValue(100)
+        .setRequired(true)
+    ),
+
   new SlashCommandBuilder()
     .setName('join')
     .setDescription('Join your voice channel'),
 
   new SlashCommandBuilder()
     .setName('leave')
-    .setDescription('Leave the voice channel'),
-
-  new SlashCommandBuilder()
-    .setName('music')
-    .setDescription('Open SAVA music panel'),
-
-  new SlashCommandBuilder()
-    .setName('search')
-    .setDescription('Search for a song')
-    .addStringOption(option =>
-      option
-        .setName('name')
-        .setDescription('Song name')
-        .setRequired(true)
-    )
+    .setDescription('Leave voice channel')
 ].map(command => command.toJSON());
+
+function getMusic(guildId) {
+  if (!music.has(guildId)) {
+    const player = createAudioPlayer();
+
+    const data = {
+      player,
+      songs: [],
+      volume: 50
+    };
+
+    player.on(AudioPlayerStatus.Idle, () => {
+      playNext(guildId);
+    });
+
+    player.on('error', error => {
+      console.error('Audio error:', error.message);
+    });
+
+    music.set(guildId, data);
+  }
+
+  return music.get(guildId);
+}
+
+async function connectToVoice(interaction) {
+  const channel = interaction.member.voice.channel;
+
+  if (!channel) {
+    throw new Error('Join a voice channel first.');
+  }
+
+  let connection = getVoiceConnection(interaction.guild.id);
+
+  if (connection && connection.joinConfig.channelId !== channel.id) {
+    connection.destroy();
+    connection = null;
+  }
+
+  if (!connection) {
+    connection = joinVoiceChannel({
+      channelId: channel.id,
+      guildId: interaction.guild.id,
+      adapterCreator: interaction.guild.voiceAdapterCreator,
+      selfDeaf: true
+    });
+  }
+
+  const data = getMusic(interaction.guild.id);
+  connection.subscribe(data.player);
+
+  return data;
+}
+
+async function playNext(guildId) {
+  const data = music.get(guildId);
+
+  if (!data || data.songs.length === 0) return;
+
+  const url = data.songs.shift();
+
+  try {
+    const parsed = new URL(url);
+
+    if (parsed.protocol !== 'https:') {
+      throw new Error('Only HTTPS links are supported.');
+    }
+
+    const response = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000)
+    });
+
+    const type = (
+      response.headers.get('content-type') || ''
+    ).split(';')[0].toLowerCase();
+
+    const validMp3 =
+      type === 'audio/mpeg' ||
+      type === 'audio/mp3' ||
+      (
+        type === 'application/octet-stream' &&
+        parsed.pathname.toLowerCase().endsWith('.mp3')
+      );
+
+    if (!response.ok || !response.body || !validMp3) {
+      throw new Error('The link is not a supported MP3 file.');
+    }
+
+    const stream = Readable.fromWeb(response.body);
+
+    const resource = createAudioResource(stream, {
+      inputType: StreamType.Arbitrary,
+      inlineVolume: true
+    });
+
+    resource.volume.setVolume(data.volume / 100);
+
+    data.player.play(resource);
+
+    console.log('Playing:', url);
+
+  } catch (error) {
+    console.error('Playback error:', error.message);
+    playNext(guildId);
+  }
+}
 
 client.once('ready', async () => {
   console.log(`SAVA online as ${client.user.tag}`);
@@ -64,107 +206,109 @@ client.once('ready', async () => {
 });
 
 client.on('interactionCreate', async interaction => {
-  if (interaction.isChatInputCommand()) {
+  if (!interaction.isChatInputCommand()) return;
 
-    if (interaction.commandName === 'join') {
-      const channel = interaction.member.voice.channel;
+  const guildId = interaction.guildId;
+  const command = interaction.commandName;
 
-      if (!channel) {
-        return interaction.reply({
-          content: 'Join a voice channel first.',
-          ephemeral: true
-        });
+  try {
+    if (command === 'play') {
+      await interaction.deferReply();
+
+      const data = await connectToVoice(interaction);
+      const url = interaction.options.getString('url');
+
+      data.songs.push(url);
+
+      if (data.player.state.status === AudioPlayerStatus.Idle) {
+        playNext(guildId);
       }
 
-      joinVoiceChannel({
-        channelId: channel.id,
-        guildId: interaction.guild.id,
-        adapterCreator: interaction.guild.voiceAdapterCreator,
-        selfDeaf: true
-      });
+      return interaction.editReply(
+        '🎵 Added to SAVA queue!'
+      );
+    }
 
+    if (command === 'join') {
+      await connectToVoice(interaction);
       return interaction.reply('SAVA joined your voice channel!');
     }
 
-    if (interaction.commandName === 'leave') {
-      const connection = getVoiceConnection(interaction.guild.id);
+    if (command === 'leave') {
+      const connection = getVoiceConnection(guildId);
 
       if (!connection) {
         return interaction.reply('SAVA is not connected.');
       }
 
       connection.destroy();
+      music.delete(guildId);
+
       return interaction.reply('SAVA left the voice channel.');
     }
 
-    if (interaction.commandName === 'music') {
-      const embed = new EmbedBuilder()
-        .setColor(0x8A2BE2)
-        .setTitle('SAVA MUSIC')
-        .setDescription(
-          'Welcome to SAVA Music\n\n' +
-          '🎵 Search and discover music\n' +
-          '📀 Manage your queue\n' +
-          '⏯ Control playback\n\n' +
-          'Playback requires a supported audio source.'
-        )
-        .setFooter({ text: 'SAVA • Music Experience' });
+    const data = music.get(guildId);
 
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('previous')
-          .setLabel('Previous')
-          .setStyle(ButtonStyle.Secondary),
-
-        new ButtonBuilder()
-          .setCustomId('pause')
-          .setLabel('Pause')
-          .setStyle(ButtonStyle.Primary),
-
-        new ButtonBuilder()
-          .setCustomId('skip')
-          .setLabel('Skip')
-          .setStyle(ButtonStyle.Secondary),
-
-        new ButtonBuilder()
-          .setCustomId('queue')
-          .setLabel('Queue')
-          .setStyle(ButtonStyle.Success)
-      );
-
+    if (!data) {
       return interaction.reply({
-        embeds: [embed],
-        components: [row]
+        content: 'No music player is running.',
+        ephemeral: true
       });
     }
 
-    if (interaction.commandName === 'search') {
-      const name = interaction.options.getString('name');
-
-      return interaction.reply({
-        content:
-          `🔎 Search request: **${name}**\n` +
-          'YouTube discovery and supported playback will be connected in the next stage.'
-      });
+    if (command === 'skip') {
+      data.player.stop();
+      return interaction.reply('⏭ Skipped!');
     }
-  }
 
-  if (interaction.isButton()) {
-    const guildId = interaction.guildId;
+    if (command === 'pause') {
+      data.player.pause();
+      return interaction.reply('⏸ Paused!');
+    }
 
-    if (interaction.customId === 'queue') {
-      const queue = queues.get(guildId) || [];
+    if (command === 'resume') {
+      data.player.unpause();
+      return interaction.reply('▶ Resumed!');
+    }
 
-      return interaction.reply({
-        content: queue.length
-          ? queue.map((song, i) => `${i + 1}. ${song}`).join('\n')
-          : 'The queue is empty.',
+    if (command === 'stop') {
+      data.songs = [];
+      data.player.stop(true);
+      return interaction.reply('⏹ Music stopped!');
+    }
+
+    if (command === 'volume') {
+      const amount = interaction.options.getInteger('amount');
+
+      data.volume = amount;
+
+      const resource = data.player.state.resource;
+
+      if (resource.volume) {
+        resource.volume.setVolume(amount / 100);
+      }
+
+      return interaction.reply(`🔊 Volume: ${amount}%`);
+    }
+
+  } catch (error) {
+    console.error(error);
+
+    const message = error.message || 'Something went wrong.';
+
+    if (interaction.deferred) {
+      return interaction.editReply(message);
+    }
+
+    if (interaction.replied) {
+      return interaction.followUp({
+        content: message,
         ephemeral: true
       });
     }
 
     return interaction.reply({
-      content: 'Playback controls will be connected to the audio player in the next stage.',
+      content: message,
       ephemeral: true
     });
   }
