@@ -1,1 +1,45 @@
+# SAVA Music Bot
+
+Discord music bot using JavaScript, discord.js v14 and Lavalink v4.
+
+## Features
+- `ش اسم الأغنية` plays the first search result.
+- `/join` joins your current voice channel.
+- `/leave` leaves and destroys the player.
+- One editable music panel per guild with pause/resume, skip, stop and volume controls.
+- Panel buttons are restricted to members in the same voice channel as SAVA.
+
+## Required environment variables
+Set these in your hosting provider's Environment tab (mark secrets as Secret):
+
+- `DISCORD_TOKEN` — bot token
+- `CLIENT_ID` — Discord application/bot ID
+- `LAVALINK_HOST` — Lavalink host, without `https://`
+- `LAVALINK_PORT` — Lavalink port
+- `LAVALINK_PASSWORD` — Lavalink server password
+- `LAVALINK_SECURE` — `true` if the Lavalink endpoint uses TLS, otherwise `false`
+- `PREFIX` — optional; defaults to `ش`
+
+`SERVER_PORT` is normally injected by the host and is not used by this bot.
+
+## Install and run
+```bash
+npm install
+npm start
+```
+
+## Discord Developer Portal
+Enable **Message Content Intent** under Bot > Privileged Gateway Intents.
+Invite the bot with `bot` and `applications.commands` scopes, plus permissions:
+View Channels, Send Messages, Embed Links, Read Message History, Connect, Speak, Use Voice Activity.
+
+## Hosting
+Runtime: Node.js 20 or newer.
+Startup file: `index.js`.
+Start command: `npm start`.
+
+## Notes
+- This bot requires a separately running Lavalink v4 server. The Discord bot and Lavalink node are two different services.
+- Search playback depends on the sources/plugins configured on the Lavalink server. A working YouTube source is not guaranteed by this bot code alone.
+- For a production deployment, pin dependency versions after testing and consider registering slash commands per-guild during development.
 
