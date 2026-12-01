@@ -14,9 +14,7 @@ const {
   createAudioResource,
   AudioPlayerStatus,
   StreamType,
-  getVoiceConnection,
-  entersState,
-  VoiceConnectionStatus
+  getVoiceConnection
 } = require('@discordjs/voice');
 
 const { Readable } = require('node:stream');
@@ -139,7 +137,8 @@ async function connectToVoice(interaction) {
   return data;
 }
 
-async function connectToVoice(interaction) {
+async function playNext(guildId) {
+  const data = music.get(guildId);
 
   if (!data || data.songs.length === 0) return;
 
