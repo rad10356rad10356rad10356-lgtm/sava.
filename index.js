@@ -1,590 +1,151 @@
+const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder } = require('discord.js');
+const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus } = require('@discordjs/voice');
+const play = require('play-dl');
 
-require("dotenv").config();
-
-const {
-  Client,
-  GatewayIntentBits,
-  REST,
-  Routes,
-  SlashCommandBuilder,
-  EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle
-} = require("discord.js");
-
-const { LavalinkManager } = require("lavalink-client");
-
-// ================================
-// ENV CHECK
-// ================================
-
-const required = [
-  "DISCORD_TOKEN",
-  "CLIENT_ID",
-  "LAVALINK_HOST",
-  "LAVALINK_PORT",
-  "LAVALINK_PASSWORD"
-];
-
-for (const key of required) {
-  if (!process.env[key]) {
-    console.error(`Missing environment variable: ${key}`);
-    process.exit(1);
-  }
-}
-
-const PREFIX = process.env.PREFIX || "ش";
+// ضع بيانات بوتك هنا
+const TOKEN = 'حط_التوكن_هنا';
+const CLIENT_ID = 'حط_الـ_Application_ID_هنا';
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildVoiceStates,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent
+    GatewayIntentBits.GuildVoiceStates
   ]
 });
 
-// ================================
-// STORAGE
-// ================================
-
-const panels = new Map();
-
-// ================================
-// LAVALINK MANAGER
-// ================================
-
-client.lavalink = new LavalinkManager({
-  nodes: [
-    {
-      id: "SAVA-LAVALINK",
-      host: process.env.LAVALINK_HOST,
-      port: Number(process.env.LAVALINK_PORT),
-      authorization: process.env.LAVALINK_PASSWORD,
-      secure: String(process.env.LAVALINK_SECURE ?? "true").toLowerCase() === "true"
-    }
-  ],
-
-  sendToShard: (guildId, payload) => {
-    const guild = client.guilds.cache.get(guildId);
-    if (!guild) return;
-
-    guild.shard.send(payload);
-  },
-
-  client: {
-    id: process.env.CLIENT_ID,
-    username: "SAVA"
-  },
-
-  autoSkip: true,
-
-  playerOptions: {
-    defaultSearchPlatform: "ytmsearch",
-    onDisconnect: {
-      autoReconnect: true,
-      destroyPlayer: false
-    },
-    onEmptyQueue: {
-      destroyAfterMs: 60000
-    }
-  },
-
-  queueOptions: {
-    maxPreviousTracks: 20
-  }
-});
-
-// ================================
-// LAVALINK EVENTS
-// ================================
-
-client.lavalink.on("nodeConnect", node => {
-  console.log(`[LAVALINK] Connected: ${node.id}`);
-});
-
-client.lavalink.on("nodeDisconnect", (node, reason) => {
-  console.error(`[LAVALINK] Disconnected: ${node.id}`, reason);
-});
-
-client.lavalink.on("nodeError", (node, error) => {
-  console.error(`[LAVALINK] Node error: ${node.id}`);
-  console.error(error);
-});
-
-// ================================
-// SLASH COMMANDS
-// ================================
-
-const slashCommands = [
+// تعريف أوامر السلاش
+const commands = [
   new SlashCommandBuilder()
-    .setName("join")
-    .setDescription("يدخل SAVA إلى رومك الصوتي"),
-
+    .setName('play')
+    .setDescription('تشغيل مقطع صوتي من اسم أو رابط')
+    .addStringOption(option => 
+      option.setName('query')
+        .setDescription('اسم المقطع أو الرابط')
+        .setRequired(true)
+    ),
   new SlashCommandBuilder()
-    .setName("leave")
-    .setDescription("يخرج SAVA من الروم الصوتي")
-].map(command => command.toJSON());
+    .setName('skip')
+    .setDescription('تخطي المقطع الحالي'),
+  new SlashCommandBuilder()
+    .setName('stop')
+    .setDescription('إيقاف التشغيل وطرد البوت من الروم')
+].map(cmd => cmd.toJSON());
 
-// ================================
-// HELPERS
-// ================================
+const rest = new REST({ version: '10' }).setToken(TOKEN);
 
-function duration(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return "مباشر";
-
-  const total = Math.floor(ms / 1000);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-
-  return h
-    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${m}:${String(s).padStart(2, "0")}`;
-}
-
-function currentTrack(player) {
-  return player?.queue?.current ||
-    player?.queue?.tracks?.[0] ||
-    null;
-}
-
-// ================================
-// MUSIC CONTROL PANEL
-// ================================
-
-function controlRows(player) {
-  const paused = Boolean(player?.paused);
-
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("sava:pause")
-        .setEmoji(paused ? "▶️" : "⏸️")
-        .setStyle(ButtonStyle.Primary),
-
-      new ButtonBuilder()
-        .setCustomId("sava:skip")
-        .setEmoji("⏭️")
-        .setStyle(ButtonStyle.Secondary),
-
-      new ButtonBuilder()
-        .setCustomId("sava:stop")
-        .setEmoji("⏹️")
-        .setStyle(ButtonStyle.Danger),
-
-      new ButtonBuilder()
-        .setCustomId("sava:vol_down")
-        .setEmoji("🔉")
-        .setStyle(ButtonStyle.Secondary),
-
-      new ButtonBuilder()
-        .setCustomId("sava:vol_up")
-        .setEmoji("🔊")
-        .setStyle(ButtonStyle.Secondary)
-    )
-  ];
-}
-
-function panelEmbed(player, track, requester) {
-  const title =
-    track?.info?.title ||
-    track?.title ||
-    "لا توجد أغنية تعمل الآن";
-
-  const author =
-    track?.info?.author ||
-    track?.author ||
-    "SAVA Music";
-
-  const uri = track?.info?.uri || track?.uri;
-
-  const length =
-    track?.info?.length ||
-    track?.duration ||
-    0;
-
-  const embed = new EmbedBuilder()
-    .setColor(0x7654C8)
-    .setAuthor({ name: "SAVA • MUSIC PLAYER" })
-    .setTitle(title.slice(0, 250))
-    .setDescription(
-      `**الفنان:** ${author}\n` +
-      `**المدة:** ${duration(length)}\n` +
-      `**الصوت:** ${player?.volume ?? 100}%\n` +
-      `**الحالة:** ${
-        player?.paused
-          ? "متوقف مؤقتاً"
-          : track
-            ? "يعمل الآن"
-            : "بانتظار أغنية"
-      }`
-    )
-    .setFooter({
-      text: requester
-        ? `طلبها ${requester}`
-        : "اكتب ش ثم اسم الأغنية للتشغيل"
-    });
-
-  if (uri) embed.setURL(uri);
-
-  const artwork =
-    track?.info?.artworkUrl ||
-    track?.info?.artwork ||
-    track?.artworkUrl;
-
-  if (artwork) embed.setThumbnail(artwork);
-
-  return embed;
-}
-
-async function updatePanel(guild, player, track, requester) {
-  const saved = panels.get(guild.id);
-
-  if (saved) {
-    const channel = guild.channels.cache.get(saved.channelId);
-
-    if (channel?.isTextBased()) {
-      try {
-        const message = await channel.messages.fetch(saved.messageId);
-
-        await message.edit({
-          embeds: [panelEmbed(player, track, requester)],
-          components: controlRows(player)
-        });
-
-        return message;
-      } catch {
-        panels.delete(guild.id);
-      }
-    }
-  }
-
-  const channelId = player?.textChannelId;
-  const channel = channelId
-    ? guild.channels.cache.get(channelId)
-    : null;
-
-  if (!channel?.isTextBased()) return null;
-
-  const message = await channel.send({
-    embeds: [panelEmbed(player, track, requester)],
-    components: controlRows(player)
-  });
-
-  panels.set(guild.id, {
-    channelId: channel.id,
-    messageId: message.id
-  });
-
-  return message;
-}
-
-// ================================
-// PLAYER
-// ================================
-
-async function getOrCreatePlayer(guild, voiceChannel, textChannel) {
-  const player =
-    client.lavalink.getPlayer(guild.id) ||
-    client.lavalink.createPlayer({
-      guildId: guild.id,
-      voiceChannelId: voiceChannel.id,
-      textChannelId: textChannel.id,
-      selfDeaf: false,
-      volume: 75
-    });
-
-  player.voiceChannelId = voiceChannel.id;
-  player.textChannelId = textChannel.id;
-
-  if (!player.connected) {
-    await player.connect();
-  }
-
-  return player;
-}
-
-// ================================
-// SEARCH AND PLAY
-// ================================
-
-async function playSearch(message, query) {
-  const memberVoice = message.member?.voice?.channel;
-
-  if (!memberVoice) {
-    return message.reply(
-      "🎧 ادخل روم صوتي أولاً، أو استخدم `/join`."
-    );
-  }
-
-  if (!client.lavalink.useable) {
-    return message.reply(
-      "⚠️ سيرفر Lavalink غير متصل حالياً. تحقق من بيانات الاتصال."
-    );
-  }
-
-  const player = await getOrCreatePlayer(
-    message.guild,
-    memberVoice,
-    message.channel
-  );
-
-  const result = await player.search(
-    { query },
-    message.author
-  );
-
-  if (!result?.tracks?.length) {
-    return message.reply(
-      "ما لقيت نتيجة. جرّب اسم أغنية أو رابطاً آخر."
-    );
-  }
-
-  const track = result.tracks[0];
-
-  await player.queue.add(track);
-
-  if (!player.playing) {
-    await player.play();
-  }
-
-  await updatePanel(
-    message.guild,
-    player,
-    currentTrack(player) || track,
-    message.author.username
-  );
-
-  return message.react("🎶").catch(() => {});
-}
-
-// ================================
-// PREFIX COMMAND
-// ================================
-
-client.on("messageCreate", async message => {
-  if (
-    message.author.bot ||
-    !message.guild ||
-    !message.content.startsWith(PREFIX)
-  ) return;
-
-  const query = message.content
-    .slice(PREFIX.length)
-    .trim();
-
-  if (!query) {
-    return message.reply(
-      `اكتب: \`${PREFIX} اسم الأغنية\``
-    );
-  }
-
+// تسجيل الأوامر عند تشغيل البوت
+client.once('ready', async () => {
+  console.log(`✅ تم تسجيل الدخول باسم: ${client.user.tag}`);
   try {
-    await playSearch(message, query);
+    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
+    console.log('✅ تم تسجيل أوامر السلاش بنجاح!');
   } catch (error) {
-    console.error("[PLAY ERROR]", error);
-
-    message.reply(
-      "❌ صار خطأ أثناء تشغيل الأغنية. راجع Console."
-    ).catch(() => {});
+    console.error('❌ خطأ في تسجيل الأوامر:', error);
   }
 });
 
-// ================================
-// INTERACTIONS
-// ================================
+const queues = new Map();
 
-client.on("interactionCreate", async interaction => {
-  try {
-    if (interaction.isChatInputCommand()) {
-      const voice = interaction.member?.voice?.channel;
+client.on('interactionCreate', async interaction => {
+  if (!interaction.isChatInputCommand()) return;
 
-      if (!voice) {
-        return interaction.reply({
-          content: "🎧 ادخل روم صوتي أولاً.",
-          ephemeral: true
-        });
-      }
+  const voiceChannel = interaction.member.voice.channel;
+  if (!voiceChannel) {
+    return interaction.reply({ content: '❌ لازم تكون داخل روم صوتي أول!', ephemeral: true });
+  }
 
-      if (interaction.commandName === "join") {
-        if (!client.lavalink.useable) {
-          return interaction.reply({
-            content: "⚠️ Lavalink غير متصل.",
-            ephemeral: true
-          });
+  const guildId = interaction.guild.id;
+
+  // أمر التشغيل /play
+  if (interaction.commandName === 'play') {
+    await interaction.deferReply();
+    const query = interaction.options.getString('query');
+
+    let serverQueue = queues.get(guildId);
+    if (!serverQueue) {
+      serverQueue = {
+        connection: joinVoiceChannel({
+          channelId: voiceChannel.id,
+          guildId: guildId,
+          adapterCreator: interaction.guild.voiceAdapterCreator,
+        }),
+        player: createAudioPlayer(),
+        songs: []
+      };
+      serverQueue.connection.subscribe(serverQueue.player);
+      queues.set(guildId, serverQueue);
+
+      serverQueue.player.on(AudioPlayerStatus.Idle, () => {
+        serverQueue.songs.shift();
+        if (serverQueue.songs.length > 0) {
+          playSong(guildId, serverQueue.songs[0]);
+        } else {
+          serverQueue.connection.destroy();
+          queues.delete(guildId);
         }
+      });
 
-        const player = await getOrCreatePlayer(
-          interaction.guild,
-          voice,
-          interaction.channel
-        );
-
-        await interaction.reply({
-          content: `✅ دخلت **${voice.name}**. اكتب \`${PREFIX} اسم الأغنية\` للتشغيل.`
-        });
-
-        await updatePanel(
-          interaction.guild,
-          player,
-          currentTrack(player),
-          interaction.user.username
-        );
-      }
-
-      if (interaction.commandName === "leave") {
-        const player = client.lavalink.getPlayer(
-          interaction.guildId
-        );
-
-        if (!player) {
-          return interaction.reply({
-            content: "أنا لست في روم صوتي.",
-            ephemeral: true
-          });
+      serverQueue.player.on('error', error => {
+        console.error('خطأ في مشغل الصوت:', error);
+        serverQueue.songs.shift();
+        if (serverQueue.songs.length > 0) {
+          playSong(guildId, serverQueue.songs[0]);
         }
-
-        await interaction.reply({
-          content: "👋 تم الخروج من الروم الصوتي."
-        });
-
-        await player.destroy();
-        panels.delete(interaction.guildId);
-      }
-
-      return;
-    }
-
-    if (
-      !interaction.isButton() ||
-      !interaction.customId.startsWith("sava:")
-    ) return;
-
-    const player = client.lavalink.getPlayer(
-      interaction.guildId
-    );
-
-    if (!player) {
-      return interaction.reply({
-        content: "لا يوجد مشغل نشط.",
-        ephemeral: true
       });
     }
 
-    const voice = interaction.member?.voice?.channel;
+    try {
+      const searchResult = await play.search(query, { limit: 1 });
+      if (!searchResult.length) {
+        return interaction.editReply('❌ ما لقيت أي نتيجة لهذا البحث!');
+      }
 
-    if (!voice || voice.id !== player.voiceChannelId) {
-      return interaction.reply({
-        content: "لازم تكون في نفس الروم الصوتي للتحكم.",
-        ephemeral: true
-      });
+      const song = { title: searchResult[0].title, url: searchResult[0].url };
+      serverQueue.songs.push(song);
+
+      if (serverQueue.songs.length === 1) {
+        await playSong(guildId, song);
+        interaction.editReply(`🎶 يشتغل الآن: **${song.title}**`);
+      } else {
+        interaction.editReply(`✅ تمت الإضافة لقائمة الانتظار: **${song.title}**`);
+      }
+    } catch (err) {
+      console.error(err);
+      interaction.editReply('❌ حدث خطأ أثناء جلب المقطع.');
     }
+  }
 
-    await interaction.deferUpdate();
+  // أمر التخطي /skip
+  if (interaction.commandName === 'skip') {
+    const serverQueue = queues.get(guildId);
+    if (!serverQueue) return interaction.reply({ content: 'ما فيه شيء شغال حالياً.', ephemeral: true });
+    serverQueue.player.stop();
+    interaction.reply('⏭️ تم تخطي المقطع.');
+  }
 
-    switch (interaction.customId) {
-      case "sava:pause":
-        await player.pause(!player.paused);
-        break;
-
-      case "sava:skip":
-        await player.skip();
-        break;
-
-      case "sava:stop":
-        await player.queue.clear();
-        await player.stopPlaying();
-        break;
-
-      case "sava:vol_down":
-        await player.setVolume(
-          Math.max(0, (player.volume || 75) - 10)
-        );
-        break;
-
-      case "sava:vol_up":
-        await player.setVolume(
-          Math.min(100, (player.volume || 75) + 10)
-        );
-        break;
-    }
-
-    await updatePanel(
-      interaction.guild,
-      player,
-      currentTrack(player),
-      interaction.user.username
-    );
-
-  } catch (error) {
-    console.error("[INTERACTION ERROR]", error);
-
-    if (interaction.deferred || interaction.replied) {
-      await interaction.followUp({
-        content: "حدث خطأ أثناء تنفيذ العملية.",
-        ephemeral: true
-      }).catch(() => {});
-    } else {
-      await interaction.reply({
-        content: "حدث خطأ أثناء تنفيذ العملية.",
-        ephemeral: true
-      }).catch(() => {});
-    }
+  // أمر الإيقاف /stop
+  if (interaction.commandName === 'stop') {
+    const serverQueue = queues.get(guildId);
+    if (!serverQueue) return interaction.reply({ content: 'البوت مو شغال أصلاً.', ephemeral: true });
+    serverQueue.songs = [];
+    serverQueue.connection.destroy();
+    queues.delete(guildId);
+    interaction.reply('⏹️ تم إيقاف التشغيل وخروج البوت.');
   }
 });
 
-// ================================
-// DISCORD RAW VOICE DATA
-// ================================
-
-client.on("raw", data => {
-  client.lavalink.sendRawData(data);
-});
-
-// ================================
-// READY
-// ================================
-
-client.once("clientReady", async () => {
-  console.log(`SAVA logged in as ${client.user.tag}`);
-
+async function playSong(guildId, song) {
+  const serverQueue = queues.get(guildId);
+  if (!serverQueue) return;
   try {
-    await client.lavalink.init({
-      id: client.user.id,
-      username: client.user.username
-    });
-
-    const rest = new REST({ version: "10" })
-      .setToken(process.env.DISCORD_TOKEN);
-
-    await rest.put(
-      Routes.applicationCommands(process.env.CLIENT_ID),
-      { body: slashCommands }
-    );
-
-    console.log("Slash commands /join and /leave registered.");
-
+    const stream = await play.stream(song.url);
+    const resource = createAudioResource(stream.stream, { inputType: stream.type });
+    serverQueue.player.play(resource);
   } catch (error) {
-    console.error("[STARTUP ERROR]", error);
+    console.error('خطأ في تشغيل الصوت:', error);
+    serverQueue.songs.shift();
+    if (serverQueue.songs.length > 0) playSong(guildId, serverQueue.songs[0]);
   }
-});
+}
 
-// ================================
-// ERROR HANDLING
-// ================================
-
-client.on("error", error => {
-  console.error("[DISCORD ERROR]", error);
-});
-
-process.on("unhandledRejection", error => {
-  console.error("[UNHANDLED REJECTION]", error);
-});
-
-// ================================
-// LOGIN
-// ================================
-
-client.login(process.env.DISCORD_TOKEN);
+client.login(TOKEN);
