@@ -3,8 +3,8 @@ const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerSta
 const play = require('play-dl');
 
 // ضع بيانات بوتك هنا
-const TOKEN = 'حط_التوكن_هنا';
-const CLIENT_ID = 'حط_الـ_Application_ID_هنا';
+const TOKEN = '';
+const CLIENT_ID = '';
 
 const client = new Client({
   intents: [
