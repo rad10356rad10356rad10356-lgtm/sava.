@@ -2,9 +2,14 @@ const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder } = require
 const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus } = require('@discordjs/voice');
 const play = require('play-dl');
 
-// ضع بيانات بوتك هنا
-const TOKEN = '';
-const CLIENT_ID = '';
+// يقرأ التوكن والـ ID من متغيرات البيئة (أو يأخذ القيمة الاحتياطية إن وُجدت)
+const TOKEN = process.env.DISCORD_TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID || 'حط_الـ_Application_ID_هنا';
+
+if (!TOKEN) {
+  console.error('❌ لم يتم العثور على DISCORD_TOKEN في متغيرات البيئة! أضفه في إعدادات الاستضافة.');
+  process.exit(1);
+}
 
 const client = new Client({
   intents: [
@@ -13,13 +18,14 @@ const client = new Client({
   ]
 });
 
-// تعريف أوامر السلاش
+// تعريف أوامر السلاش بنصوص مرتبة على سطر واحد
 const commands = [
   new SlashCommandBuilder()
     .setName('play')
     .setDescription('تشغيل مقطع صوتي من اسم أو رابط')
-    .addStringOption(option => 
-      option.setName('query')
+    .addStringOption(option =>
+      option
+        .setName('query')
         .setDescription('اسم المقطع أو الرابط')
         .setRequired(true)
     ),
@@ -33,7 +39,6 @@ const commands = [
 
 const rest = new REST({ version: '10' }).setToken(TOKEN);
 
-// تسجيل الأوامر عند تشغيل البوت
 client.once('ready', async () => {
   console.log(`✅ تم تسجيل الدخول باسم: ${client.user.tag}`);
   try {
@@ -49,14 +54,13 @@ const queues = new Map();
 client.on('interactionCreate', async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
-  const voiceChannel = interaction.member.voice.channel;
+  const voiceChannel = interaction.member?.voice?.channel;
   if (!voiceChannel) {
     return interaction.reply({ content: '❌ لازم تكون داخل روم صوتي أول!', ephemeral: true });
   }
 
   const guildId = interaction.guild.id;
 
-  // أمر التشغيل /play
   if (interaction.commandName === 'play') {
     await interaction.deferReply();
     const query = interaction.options.getString('query');
@@ -86,7 +90,7 @@ client.on('interactionCreate', async interaction => {
       });
 
       serverQueue.player.on('error', error => {
-        console.error('خطأ في مشغل الصوت:', error);
+        console.error('❌ خطأ في مشغل الصوت:', error);
         serverQueue.songs.shift();
         if (serverQueue.songs.length > 0) {
           playSong(guildId, serverQueue.songs[0]);
@@ -105,32 +109,34 @@ client.on('interactionCreate', async interaction => {
 
       if (serverQueue.songs.length === 1) {
         await playSong(guildId, song);
-        interaction.editReply(`🎶 يشتغل الآن: **${song.title}**`);
+        await interaction.editReply(`🎶 يشتغل الآن: **${song.title}**`);
       } else {
-        interaction.editReply(`✅ تمت الإضافة لقائمة الانتظار: **${song.title}**`);
+        await interaction.editReply(`✅ تمت الإضافة لقائمة الانتظار: **${song.title}**`);
       }
     } catch (err) {
-      console.error(err);
-      interaction.editReply('❌ حدث خطأ أثناء جلب المقطع.');
+      console.error('❌ خطأ أثناء جلب المقطع:', err);
+      await interaction.editReply('❌ حدث خطأ أثناء جلب المقطع.');
     }
   }
 
-  // أمر التخطي /skip
   if (interaction.commandName === 'skip') {
     const serverQueue = queues.get(guildId);
-    if (!serverQueue) return interaction.reply({ content: 'ما فيه شيء شغال حالياً.', ephemeral: true });
+    if (!serverQueue) {
+      return interaction.reply({ content: '❌ ما فيه شيء شغال حالياً.', ephemeral: true });
+    }
     serverQueue.player.stop();
-    interaction.reply('⏭️ تم تخطي المقطع.');
+    await interaction.reply('⏭️ تم تخطي المقطع.');
   }
 
-  // أمر الإيقاف /stop
   if (interaction.commandName === 'stop') {
     const serverQueue = queues.get(guildId);
-    if (!serverQueue) return interaction.reply({ content: 'البوت مو شغال أصلاً.', ephemeral: true });
+    if (!serverQueue) {
+      return interaction.reply({ content: '❌ البوت مو شغال أصلاً.', ephemeral: true });
+    }
     serverQueue.songs = [];
     serverQueue.connection.destroy();
     queues.delete(guildId);
-    interaction.reply('⏹️ تم إيقاف التشغيل وخروج البوت.');
+    await interaction.reply('⏹️ تم إيقاف التشغيل وخروج البوت.');
   }
 });
 
@@ -142,9 +148,11 @@ async function playSong(guildId, song) {
     const resource = createAudioResource(stream.stream, { inputType: stream.type });
     serverQueue.player.play(resource);
   } catch (error) {
-    console.error('خطأ في تشغيل الصوت:', error);
+    console.error('❌ خطأ في تشغيل الصوت:', error);
     serverQueue.songs.shift();
-    if (serverQueue.songs.length > 0) playSong(guildId, serverQueue.songs[0]);
+    if (serverQueue.songs.length > 0) {
+      playSong(guildId, serverQueue.songs[0]);
+    }
   }
 }
 
