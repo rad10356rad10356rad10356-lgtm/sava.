@@ -1,18 +1,15 @@
 {
-  "name": "sava-music-bot",
+  "name": "discord-music-bot",
   "version": "1.0.0",
-  "description": "SAVA Discord music bot with Lavalink v4",
   "main": "index.js",
-  "type": "commonjs",
   "scripts": {
     "start": "node index.js"
   },
-  "engines": {
-    "node": ">=20"
-  },
   "dependencies": {
-    "discord.js": "^14.26.4",
-    "lavalink-client": "^2.11.2",
-    "dotenv": "^16.4.7"
+    "discord.js": "^14.16.3",
+    "@discordjs/voice": "^0.17.0",
+    "play-dl": "^1.9.7",
+    "ffmpeg-static": "^5.2.0",
+    "libsodium-wrappers": "^0.7.15"
   }
 }
