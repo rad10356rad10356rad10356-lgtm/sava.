@@ -4,7 +4,7 @@ const play = require('play-dl');
 
 // يقرأ التوكن والـ ID من متغيرات البيئة (أو يأخذ القيمة الاحتياطية إن وُجدت)
 const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.CLIENT_ID || 'حط_الـ_Application_ID_هنا';
+const CLIENT_ID = process.env.CLIENT_ID || '1577031375037534208';
 
 if (!TOKEN) {
   console.error('❌ لم يتم العثور على DISCORD_TOKEN في متغيرات البيئة! أضفه في إعدادات الاستضافة.');
